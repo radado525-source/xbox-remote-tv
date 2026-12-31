@@ -1,0 +1,298 @@
+name: Build & Test Xbox Remote TV (tvOS)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - develop
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tvos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test-tvos:
+    name: macOS Xcode tvOS Build, Test & Archive
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    env:
+      PROJECT_NAME: XboxRemoteTV
+      SCHEME_NAME: XboxRemoteTV
+      DEFAULT_BUNDLE_ID: com.xboxremotetv.app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare diagnostic & artifact directories
+        run: |
+          mkdir -p build-diagnostics build artifacts
+          {
+            echo "=== Build Timestamp ==="
+            date -u +"%Y-%m-%dT%H:%M:%SZ"
+            echo "=== macOS Version ==="
+            sw_vers
+            echo "=== Xcode Version ==="
+            xcodebuild -version
+            echo "=== Swift Version ==="
+            swift --version
+            echo "=== Installed SDKs ==="
+            xcodebuild -showsdks
+            echo "=== Available tvOS Simulators ==="
+            xcrun simctl list devices tvOS available
+          } | tee build-diagnostics/01-environment.log
+
+      - name: Install XcodeGen dependency
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version | tee build-diagnostics/02-dependencies.log
+
+      - name: Run Swift Package tests (XboxRemoteCoreTests)
+        run: |
+          set -o pipefail
+          swift test \
+            --package-path Packages/XboxRemoteCore \
+            --parallel \
+            2>&1 | tee build-diagnostics/03-swift-core-tests.log
+
+      - name: Apply custom Bundle ID if provided in Secrets
+        env:
+          CUSTOM_BUNDLE_ID: ${{ secrets.BUNDLE_IDENTIFIER }}
+        run: |
+          if [ -n "${CUSTOM_BUNDLE_ID}" ]; then
+            echo "Overriding bundle identifier to ${CUSTOM_BUNDLE_ID}"
+            python3 -c '
+          import os, pathlib
+          p = pathlib.Path("project.yml")
+          txt = p.read_text()
+          bid = os.environ["CUSTOM_BUNDLE_ID"].strip()
+          txt = txt.replace("PRODUCT_BUNDLE_IDENTIFIER: com.xboxremotetv.app\n", f"PRODUCT_BUNDLE_IDENTIFIER: {bid}\n")
+          txt = txt.replace("PRODUCT_BUNDLE_IDENTIFIER: com.xboxremotetv.app.tests", f"PRODUCT_BUNDLE_IDENTIFIER: {bid}.tests")
+          p.write_text(txt)
+          '
+          fi
+
+      - name: Generate Xcode project & resolve Swift packages
+        run: |
+          set -o pipefail
+          xcodegen generate 2>&1 | tee build-diagnostics/04-xcodegen.log
+          xcodebuild -resolvePackageDependencies \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME_NAME}" \
+            2>&1 | tee -a build-diagnostics/04-xcodegen.log
+
+      - name: Run tvOS Simulator build & unit tests (XboxRemoteTVTests)
+        run: |
+          set -o pipefail
+          TVOS_SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "tvOS" in runtime:
+                  for d in devices:
+                      if d.get("isAvailable"):
+                          candidates.append((runtime, d["udid"], d["name"]))
+          candidates.sort(reverse=True)
+          if not candidates:
+              sys.exit(1)
+          print(candidates[0][1])
+          ')
+          echo "Selected tvOS Simulator UDID: ${TVOS_SIM_ID}" | tee build-diagnostics/05-tvos-simulator-tests.log
+
+          xcodebuild test \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME_NAME}" \
+            -destination "platform=tvOS Simulator,id=${TVOS_SIM_ID}" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee -a build-diagnostics/05-tvos-simulator-tests.log
+
+      - name: Configure Apple code signing (if GitHub Secrets are present)
+        id: signing
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "${BUILD_CERTIFICATE_BASE64}" ] && [ -n "${P12_PASSWORD}" ] && [ -n "${BUILD_PROVISION_PROFILE_BASE64}" ] && [ -n "${APPLE_TEAM_ID}" ]; then
+            echo "Code signing secrets detected; configuring isolated build keychain..." | tee build-diagnostics/06-signing-setup.log
+            CERTIFICATE_PATH="${RUNNER_TEMP}/build_certificate.p12"
+            PP_PATH="${RUNNER_TEMP}/build_pp.mobileprovision"
+            KEYCHAIN_PATH="${RUNNER_TEMP}/app-signing.keychain-db"
+            KC_PASS="${KEYCHAIN_PASSWORD:-$(uuidgen)}"
+
+            echo -n "${BUILD_CERTIFICATE_BASE64}" | base64 --decode -o "${CERTIFICATE_PATH}"
+            echo -n "${BUILD_PROVISION_PROFILE_BASE64}" | base64 --decode -o "${PP_PATH}"
+
+            security create-keychain -p "${KC_PASS}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KC_PASS}" "${KEYCHAIN_PATH}"
+
+            security import "${CERTIFICATE_PATH}" -P "${P12_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+            security list-keychain -d user -s "${KEYCHAIN_PATH}" login.keychain-db
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KC_PASS}" "${KEYCHAIN_PATH}" >/dev/null
+
+            PP_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" /dev/stdin <<< "$(security cms -D -i "${PP_PATH}")")
+            PP_NAME=$(/usr/libexec/PlistBuddy -c "Print Name" /dev/stdin <<< "$(security cms -D -i "${PP_PATH}")")
+            mkdir -p "${HOME}/Library/MobileDevice/Provisioning Profiles"
+            cp "${PP_PATH}" "${HOME}/Library/MobileDevice/Provisioning Profiles/${PP_UUID}.mobileprovision"
+
+            echo "configured=true" >> "${GITHUB_OUTPUT}"
+            echo "pp_uuid=${PP_UUID}" >> "${GITHUB_OUTPUT}"
+            echo "pp_name=${PP_NAME}" >> "${GITHUB_OUTPUT}"
+            echo "Provisioning profile installed (UUID: ${PP_UUID}, Name: ${PP_NAME})" | tee -a build-diagnostics/06-signing-setup.log
+          else
+            echo "No Apple signing secrets configured. Building unsigned tvOS archive + ATVLoadly-compatible unsigned IPA." | tee build-diagnostics/06-signing-setup.log
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Archive tvOS application (Signed)
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          PP_SPECIFIER: ${{ steps.signing.outputs.pp_uuid }}
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME_NAME}" \
+            -configuration Release \
+            -destination "generic/platform=tvOS" \
+            -archivePath "build/${PROJECT_NAME}.xcarchive" \
+            DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
+            CODE_SIGN_STYLE=Manual \
+            PROVISIONING_PROFILE_SPECIFIER="${PP_SPECIFIER}" \
+            2>&1 | tee build-diagnostics/07-tvos-archive.log
+
+      - name: Archive tvOS application (Unsigned / ATVLoadly mode)
+        if: steps.signing.outputs.configured != 'true'
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME_NAME}" \
+            -configuration Release \
+            -destination "generic/platform=tvOS" \
+            -archivePath "build/${PROJECT_NAME}.xcarchive" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build-diagnostics/07-tvos-archive.log
+
+      - name: Validate tvOS archive bundle, arm64 binary & embedded WebRTC framework
+        run: |
+          set -euo pipefail
+          ARCHIVE_DIR="build/${PROJECT_NAME}.xcarchive"
+          APP_DIR="${ARCHIVE_DIR}/Products/Applications/${PROJECT_NAME}.app"
+          APP_BIN="${APP_DIR}/${PROJECT_NAME}"
+          WEBRTC_BIN="${APP_DIR}/Frameworks/LiveKitWebRTC.framework/LiveKitWebRTC"
+
+          {
+            echo "=== Validating Archive Structure ==="
+            test -f "${ARCHIVE_DIR}/Info.plist"
+            test -d "${APP_DIR}"
+            test -f "${APP_BIN}"
+            test -f "${WEBRTC_BIN}"
+
+            echo "=== Executable Architecture ==="
+            file "${APP_BIN}"
+            lipo -info "${APP_BIN}"
+            lipo -info "${APP_BIN}" | grep -q "arm64"
+
+            echo "=== Embedded LiveKitWebRTC Architecture ==="
+            file "${WEBRTC_BIN}"
+            lipo -info "${WEBRTC_BIN}"
+            lipo -info "${WEBRTC_BIN}" | grep -q "arm64"
+
+            echo "=== App Info.plist Platform Verification ==="
+            PLATFORM_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleSupportedPlatforms:0" "${APP_DIR}/Info.plist")
+            MIN_OS=$(/usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "${APP_DIR}/Info.plist")
+            echo "CFBundleSupportedPlatforms[0] = ${PLATFORM_NAME}"
+            echo "MinimumOSVersion = ${MIN_OS}"
+            test "${PLATFORM_NAME}" = "AppleTVOS"
+
+            echo "=== Archive Validation PASSED ==="
+          } 2>&1 | tee build-diagnostics/08-archive-validation.log
+
+      - name: Export Signed IPA (when signing secrets are configured)
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          EXPORT_METHOD: ${{ secrets.EXPORT_METHOD }}
+          CUSTOM_BUNDLE_ID: ${{ secrets.BUNDLE_IDENTIFIER }}
+          PP_UUID: ${{ steps.signing.outputs.pp_uuid }}
+        run: |
+          set -o pipefail
+          METHOD="${EXPORT_METHOD:-development}"
+          BID="${CUSTOM_BUNDLE_ID:-${DEFAULT_BUNDLE_ID}}"
+
+          EXPORT_METHOD_VAL="${METHOD}" EXPORT_BID="${BID}" python3 -c '
+          import os, plistlib, pathlib
+          data = {
+              "method": os.environ["EXPORT_METHOD_VAL"],
+              "teamID": os.environ["APPLE_TEAM_ID"],
+              "signingStyle": "manual",
+              "stripSwiftSymbols": True,
+              "compileBitcode": False,
+              "provisioningProfiles": {
+                  os.environ["EXPORT_BID"]: os.environ["PP_UUID"]
+              },
+          }
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "ExportOptions.plist"
+          with out.open("wb") as f:
+              plistlib.dump(data, f)
+          '
+
+          xcodebuild -exportArchive \
+            -archivePath "build/${PROJECT_NAME}.xcarchive" \
+            -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" \
+            -exportPath "build/export" \
+            2>&1 | tee build-diagnostics/09-ipa-export.log
+
+          cp build/export/*.ipa "artifacts/${PROJECT_NAME}-signed.ipa"
+
+      - name: Package ATVLoadly-ready IPA & zipped xcarchive
+        run: |
+          set -euo pipefail
+          mkdir -p build/unsigned_payload/Payload
+          cp -R "build/${PROJECT_NAME}.xcarchive/Products/Applications/${PROJECT_NAME}.app" build/unsigned_payload/Payload/
+          (
+            cd build/unsigned_payload
+            ditto -c -k --sequesterRsrc --keepParent Payload "../../artifacts/${PROJECT_NAME}-atvloadly-unsigned.ipa"
+          )
+          (
+            cd build
+            ditto -c -k --sequesterRsrc --keepParent "${PROJECT_NAME}.xcarchive" "../artifacts/${PROJECT_NAME}.xcarchive.zip"
+          )
+          ls -lh artifacts/ | tee -a build-diagnostics/09-ipa-export.log
+
+      - name: Clean up temporary signing credentials
+        if: always()
+        run: |
+          security delete-keychain "${RUNNER_TEMP}/app-signing.keychain-db" 2>/dev/null || true
+          rm -f "${RUNNER_TEMP}/build_certificate.p12" "${RUNNER_TEMP}/build_pp.mobileprovision"
+
+      - name: Upload tvOS IPA & Archive artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: XboxRemoteTV-tvOS-Build-${{ github.sha }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload diagnostic build & test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: XboxRemoteTV-Diagnostics-${{ github.sha }}
+          path: build-diagnostics/*
+          if-no-files-found: warn
+          retention-days: 30

@@ -1,0 +1,24 @@
+# Xcode & Swift Package Manager
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+build/
+artifacts/
+build-diagnostics/
+XboxRemoteTV.xcodeproj
+
+# Signing & Secrets (NEVER commit certificates or tokens)
+*.p12
+*.cer
+*.mobileprovision
+*.pem
+*.key
+.env
+.env.*
+
+# OS metadata
+.DS_Store
+Thumbs.db
