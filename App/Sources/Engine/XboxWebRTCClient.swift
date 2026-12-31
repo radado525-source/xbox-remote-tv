@@ -43,7 +43,7 @@ public final class XboxWebRTCClient: NSObject {
 
         // Apple TV 4K has no built-in microphone; configure playout-only stereo mode without VoIP ducking.
         _ = factory.audioDeviceModule.setPlatformVoiceProcessingAllowed(false)
-        factory.audioDeviceModule.voiceProcessingBypassed = true
+        factory.audioDeviceModule.isVoiceProcessingBypassed = true
         _ = factory.audioDeviceModule.setEngineAvailability(
             LKRTCAudioEngineAvailability(isInputAvailable: false, isOutputAvailable: true)
         )
