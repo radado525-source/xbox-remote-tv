@@ -117,12 +117,12 @@ public struct BitrateAdaptationEngine: Sendable {
         let deltaLost = max(0, stats.packetsLost - previousPacketsLost)
         let lossPct = stats.packetLossPercentage
 
-        if deltaLost >= 20 || lossPct >= 3.5 || stats.roundTripTimeMs > 90 {
+        if deltaLost >= 20 || stats.roundTripTimeMs > 90 {
             let reduced = max(minBitrateKbps, Int(Double(currentTargetKbps) * 0.80))
             return (reduced, deltaLost >= 8)
         }
 
-        if deltaLost > 0 || lossPct >= 1.2 || stats.jitterMs > 25 {
+        if deltaLost > 0 || stats.jitterMs > 25 {
             let slightlyReduced = max(minBitrateKbps, Int(Double(currentTargetKbps) * 0.92))
             return (slightlyReduced, deltaLost >= 5)
         }

@@ -294,7 +294,9 @@ public final class MessageChannelHandler: @unchecked Sendable {
     }
 
     private func encodeEnvelope(_ env: MessageChannelEnvelope) -> String {
-        guard let data = try? JSONEncoder().encode(env),
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard let data = try? encoder.encode(env),
               let str = String(data: data, encoding: .utf8) else {
             return "{}"
         }
