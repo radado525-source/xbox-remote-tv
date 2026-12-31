@@ -30,7 +30,7 @@ fun LibraryScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 84.dp, start = 48.dp, end = 48.dp)
+            .padding(top = 10.dp, start = 48.dp, end = 48.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

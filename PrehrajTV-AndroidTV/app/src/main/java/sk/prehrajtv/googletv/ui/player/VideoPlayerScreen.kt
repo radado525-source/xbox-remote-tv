@@ -89,6 +89,8 @@ fun VideoPlayerScreen(
     var showUpNext by remember { mutableStateOf(false) }
 
     val rootFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
+    val drawerFocusRequester = remember { FocusRequester() }
     val osdInteractionCounter = remember { mutableIntStateOf(0) }
 
     val okHttpClient = remember {
@@ -265,6 +267,16 @@ fun VideoPlayerScreen(
         }
     }
 
+    // Deterministic D-Pad focus handoff between Hidden Mode <-> OSD <-> Quick Settings Drawer
+    LaunchedEffect(isOsdVisible, isDrawerOpen) {
+        delay(60)
+        when {
+            isDrawerOpen -> runCatching { drawerFocusRequester.requestFocus() }
+            isOsdVisible -> runCatching { playPauseFocusRequester.requestFocus() }
+            else -> runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
+
     // Auto-hide OSD after 3.5s of inactivity for 100% pure picture
     LaunchedEffect(osdInteractionCounter.intValue, isPlaying, isDrawerOpen) {
         if (isOsdVisible && isPlaying && !isDrawerOpen) {
@@ -358,12 +370,15 @@ fun VideoPlayerScreen(
                 }
             }
     ) {
-        // Pure Fullscreen Hardware Video Surface
+        // Pure Fullscreen Hardware Video Surface (MUST be non-focusable so remote D-Pad stays in Compose!)
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     resizeMode = aspectMode
                 }
             },
@@ -520,8 +535,13 @@ fun VideoPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TVActionButton(if (isPlaying) "❚❚" else "▶", isPrimary = true) {
-                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            TVActionButton(
+                                text = if (isPlaying) "❚❚" else "▶",
+                                isPrimary = true,
+                                modifier = Modifier.focusRequester(playPauseFocusRequester)
+                            ) {
+                                if (exoPlayer.isPlaying) { exoPlayer.pause(); triggerFeedback("❚❚") }
+                                else { exoPlayer.play(); triggerFeedback("▶") }
                                 revealOsd()
                             }
                             TVActionButton("-10 s") {
@@ -571,7 +591,7 @@ fun VideoPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TVFilterPill("Zdroj", drawerTab == "mirrors") { drawerTab = "mirrors" }
+                            TVFilterPill("Zdroj", drawerTab == "mirrors", modifier = Modifier.focusRequester(drawerFocusRequester)) { drawerTab = "mirrors" }
                             TVFilterPill("Zvuk a titulky", drawerTab == "subs") { drawerTab = "subs" }
                             TVFilterPill("Obraz", drawerTab == "video") { drawerTab = "video" }
                             TVFilterPill("Stats", drawerTab == "stats") { drawerTab = "stats" }

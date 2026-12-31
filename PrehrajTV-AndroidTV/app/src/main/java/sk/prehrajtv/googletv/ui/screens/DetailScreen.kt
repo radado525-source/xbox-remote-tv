@@ -15,6 +15,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -147,6 +149,13 @@ fun DetailScreen(
         )
 
         val d = detail
+        val playFocus = remember(item.id) { FocusRequester() }
+        LaunchedEffect(d?.id) {
+            if (d != null) {
+                kotlinx.coroutines.delay(80)
+                runCatching { playFocus.requestFocus() }
+            }
+        }
         if (isLoadingDetail && d == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TVTheme.AccentCyan)
@@ -194,7 +203,12 @@ fun DetailScreen(
                                 lineHeight = 21.sp
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 8.dp)) {
-                                TVActionButton("▶ Prehrať teraz", isPrimary = true, enabled = mirrors.isNotEmpty()) {
+                                TVActionButton(
+                                    text = "▶ Prehrať teraz",
+                                    isPrimary = true,
+                                    enabled = mirrors.isNotEmpty(),
+                                    modifier = Modifier.focusRequester(playFocus)
+                                ) {
                                     mirrors.firstOrNull()?.let { launchMirror(d, it) }
                                 }
                                 TVActionButton(if (isSaved) "✓ V knižnici" else "+ Do knižnice") {

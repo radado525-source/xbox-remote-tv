@@ -94,7 +94,7 @@ fun CatalogScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 80.dp)
+            .padding(top = 6.dp)
     ) {
         // Clean structured top bar: Title + count on left, Year + Sort + Reset on right
         Row(

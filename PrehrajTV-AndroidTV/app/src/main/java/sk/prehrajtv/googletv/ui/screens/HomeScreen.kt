@@ -13,11 +13,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import sk.prehrajtv.googletv.core.config.APIConfig
@@ -197,13 +199,21 @@ private fun HeroBanner(
     onInfo: () -> Unit,
     onToggleSave: () -> Unit
 ) {
+    val context = LocalContext.current
+    val backdropReq = remember(detail.backdropPath) {
+        ImageRequest.Builder(context)
+            .data(APIConfig.backdropUrl(detail.backdropPath, "w780"))
+            .size(960, 540)
+            .crossfade(false)
+            .build()
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(380.dp)
+            .height(330.dp)
     ) {
         AsyncImage(
-            model = APIConfig.backdropUrl(detail.backdropPath, "w1280"),
+            model = backdropReq,
             contentDescription = detail.displayTitle,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()

@@ -1,8 +1,7 @@
 package sk.prehrajtv.googletv.ui.components
 
-import androidx.compose.animation.animateColorAsState
+import android.view.KeyEvent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -22,13 +21,16 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import sk.prehrajtv.googletv.core.config.APIConfig
 import sk.prehrajtv.googletv.models.StreamMirror
 import sk.prehrajtv.googletv.models.TMDBMediaItem
@@ -36,48 +38,71 @@ import sk.prehrajtv.googletv.models.WatchProgressRecord
 import kotlin.math.abs
 
 object TVTheme {
-    val ObsidianBase = Color(0xFF050508)
-    val GlassSurface = Color(0xB8141622)
-    val GlassSurfaceFocused = Color(0xE6252A3D)
-    val SpecularBorder = Color(0x18FFFFFF)
-    val FocusBorder = Color(0xE6FFFFFF)
+    val ObsidianBase = Color(0xFF06070B)
+    val CardBg = Color(0xFF131622)
+    val GlassSurface = Color(0xE0141724)
+    val SpecularBorder = Color(0x26FFFFFF)
+    val FocusBorder = Color(0xFFFFFFFF)
     val AccentCyan = Color(0xFF5CC7FF)
     val VipGold = Color(0xFFFFC747)
     val NetflixRed = Color(0xFFE50914)
     val TextPrimary = Color.White
-    val TextSecondary = Color(0xB8FFFFFF)
-    val TextMuted = Color(0x80FFFFFF)
+    val TextSecondary = Color(0xC8FFFFFF)
+    val TextMuted = Color(0x88FFFFFF)
 
     private val ambientPalette = listOf(
-        Color(0xFF28468C),
-        Color(0xFF5B2F86),
-        Color(0xFF1A637B),
-        Color(0xFF833348),
-        Color(0xFF2B6148)
+        Color(0xFF1D3366),
+        Color(0xFF3E205C),
+        Color(0xFF154759),
+        Color(0xFF5A2231),
+        Color(0xFF1D4533)
     )
 
     fun ambientForId(id: Int): Color = ambientPalette[abs(id) % ambientPalette.size]
 }
 
+/**
+ * Lightweight static obsidian backdrop with subtle top ambient tint — 60fps even on Mi Box 3 GPU.
+ */
 @Composable
 fun DynamicAmbientBackdrop(accentColor: Color, modifier: Modifier = Modifier) {
-    val animatedAccent by animateColorAsState(
-        targetValue = accentColor,
-        animationSpec = tween(750),
-        label = "ambientColor"
-    )
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(TVTheme.ObsidianBase)
             .background(
-                Brush.radialGradient(
-                    colors = listOf(animatedAccent.copy(alpha = 0.34f), Color.Transparent),
-                    radius = 1200f
+                Brush.verticalGradient(
+                    0.0f to accentColor.copy(alpha = 0.28f),
+                    0.42f to TVTheme.ObsidianBase,
+                    1.0f to TVTheme.ObsidianBase
                 )
             )
     )
 }
+
+/**
+ * Reliable D-Pad activation modifier for Android TV / Google TV remotes.
+ */
+fun Modifier.tvClickable(
+    enabled: Boolean = true,
+    onFocusChange: (Boolean) -> Unit = {},
+    onClick: () -> Unit
+): Modifier = this
+    .onFocusChanged { onFocusChange(it.isFocused) }
+    .onKeyEvent { ev ->
+        if (!enabled) return@onKeyEvent false
+        if (ev.nativeKeyEvent.action == KeyEvent.ACTION_UP &&
+            (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_ENTER ||
+                ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+        ) {
+            onClick()
+            true
+        } else {
+            false
+        }
+    }
+    .focusable(enabled = enabled)
+    .clickable(enabled = enabled, onClick = onClick)
 
 @Composable
 fun TVActionButton(
@@ -88,15 +113,15 @@ fun TVActionButton(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.07f else 1f, spring(stiffness = 380f), label = "btnScale")
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, tween(90), label = "btnScale")
 
     val bgColor = when {
-        isPrimary && focused -> Color.White
-        isPrimary -> Color.White.copy(alpha = 0.9f)
-        focused -> Color.White.copy(alpha = 0.24f)
-        else -> Color.White.copy(alpha = 0.11f)
+        focused && isPrimary -> Color.White
+        focused -> TVTheme.AccentCyan
+        isPrimary -> Color.White.copy(alpha = 0.86f)
+        else -> Color.White.copy(alpha = 0.13f)
     }
-    val fgColor = if (isPrimary) Color(0xFF050508) else Color.White
+    val fgColor = if (focused || isPrimary) Color(0xFF050508) else Color.White
     val borderColor = if (focused) Color.White else TVTheme.SpecularBorder
 
     Box(
@@ -104,17 +129,16 @@ fun TVActionButton(
             .scale(scale)
             .clip(CircleShape)
             .background(bgColor)
-            .border(if (focused) 2.dp else 1.dp, borderColor, CircleShape)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .border(if (focused) 2.5.dp else 1.dp, borderColor, CircleShape)
+            .tvClickable(enabled = enabled, onFocusChange = { focused = it }, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             color = fgColor,
             fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             maxLines = 1
         )
     }
@@ -128,12 +152,12 @@ fun TVFilterPill(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.08f else 1f, spring(stiffness = 400f), label = "pillScale")
+    val scale by animateFloatAsState(if (focused) 1.07f else 1f, tween(80), label = "pillScale")
 
     val bg = when {
-        focused -> Color.White
-        selected -> Color.White.copy(alpha = 0.88f)
-        else -> Color.White.copy(alpha = 0.09f)
+        focused -> TVTheme.AccentCyan
+        selected -> Color.White
+        else -> Color.White.copy(alpha = 0.11f)
     }
     val fg = if (focused || selected) Color(0xFF050508) else Color.White
 
@@ -142,17 +166,16 @@ fun TVFilterPill(
             .scale(scale)
             .clip(CircleShape)
             .background(bg)
-            .border(if (focused) 2.dp else 1.dp, if (focused) TVTheme.AccentCyan else TVTheme.SpecularBorder, CircleShape)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 9.dp),
+            .border(if (focused) 2.5.dp else 1.dp, if (focused) Color.White else TVTheme.SpecularBorder, CircleShape)
+            .tvClickable(onFocusChange = { focused = it }, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             color = fg,
             fontSize = 14.sp,
-            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (selected || focused) FontWeight.ExtraBold else FontWeight.Medium,
             maxLines = 1
         )
     }
@@ -161,34 +184,45 @@ fun TVFilterPill(
 @Composable
 fun TVPosterCard(
     item: TMDBMediaItem,
-    width: Dp = 154.dp,
-    height: Dp = 230.dp,
+    width: Dp = 148.dp,
+    height: Dp = 220.dp,
     onFocused: (TMDBMediaItem) -> Unit = {},
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.08f else 1f, spring(stiffness = 340f), label = "cardScale")
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, tween(90), label = "cardScale")
+
+    val imgReq = remember(item.posterPath, item.backdropPath) {
+        ImageRequest.Builder(context)
+            .data(APIConfig.posterUrl(item.posterPath ?: item.backdropPath, "w342"))
+            .size(260, 390)
+            .crossfade(false)
+            .build()
+    }
 
     Box(
         modifier = Modifier
             .width(width)
             .height(height)
             .scale(scale)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF141622))
+            .clip(RoundedCornerShape(12.dp))
+            .background(TVTheme.CardBg)
             .border(
-                width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) Color.White else TVTheme.SpecularBorder,
-                shape = RoundedCornerShape(14.dp)
+                width = if (focused) 3.dp else 1.dp,
+                color = if (focused) TVTheme.AccentCyan else TVTheme.SpecularBorder,
+                shape = RoundedCornerShape(12.dp)
             )
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocused(item)
-            }
-            .clickable(onClick = onClick)
+            .tvClickable(
+                onFocusChange = {
+                    focused = it
+                    if (it) onFocused(item)
+                },
+                onClick = onClick
+            )
     ) {
         AsyncImage(
-            model = APIConfig.posterUrl(item.posterPath ?: item.backdropPath),
+            model = imgReq,
             contentDescription = item.displayTitle,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -196,11 +230,13 @@ fun TVPosterCard(
 
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .height(82.dp)
+                .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        0.45f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.90f)
+                        0f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.92f)
                     )
                 )
         )
@@ -209,10 +245,10 @@ fun TVPosterCard(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
+                    .padding(7.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = "★ ${item.formattedRating}",
@@ -226,7 +262,7 @@ fun TVPosterCard(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(10.dp)
+                .padding(9.dp)
         ) {
             Text(
                 text = item.displayTitle,
@@ -253,29 +289,40 @@ fun TVContinueWatchingCard(
     onFocused: () -> Unit = {},
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, spring(stiffness = 340f), label = "cwScale")
+    val scale by animateFloatAsState(if (focused) 1.05f else 1f, tween(90), label = "cwScale")
+
+    val imgReq = remember(record.backdropPath, record.posterPath) {
+        ImageRequest.Builder(context)
+            .data(APIConfig.backdropUrl(record.backdropPath ?: record.posterPath, "w500"))
+            .size(440, 248)
+            .crossfade(false)
+            .build()
+    }
 
     Box(
         modifier = Modifier
-            .width(276.dp)
-            .height(156.dp)
+            .width(264.dp)
+            .height(148.dp)
             .scale(scale)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF141622))
+            .clip(RoundedCornerShape(12.dp))
+            .background(TVTheme.CardBg)
             .border(
-                width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) Color.White else TVTheme.SpecularBorder,
-                shape = RoundedCornerShape(14.dp)
+                width = if (focused) 3.dp else 1.dp,
+                color = if (focused) TVTheme.AccentCyan else TVTheme.SpecularBorder,
+                shape = RoundedCornerShape(12.dp)
             )
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocused()
-            }
-            .clickable(onClick = onClick)
+            .tvClickable(
+                onFocusChange = {
+                    focused = it
+                    if (it) onFocused()
+                },
+                onClick = onClick
+            )
     ) {
         AsyncImage(
-            model = APIConfig.backdropUrl(record.backdropPath ?: record.posterPath, "w780"),
+            model = imgReq,
             contentDescription = record.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -283,15 +330,15 @@ fun TVContinueWatchingCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(0.25f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f)))
+                .background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.92f)))
         )
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(12.dp)
+                .padding(11.dp)
         ) {
-            Text(record.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(record.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!record.subtitle.isNullOrBlank()) {
                 Text(record.subtitle, color = TVTheme.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -307,7 +354,7 @@ fun TVContinueWatchingCard(
                     modifier = Modifier
                         .fillMaxWidth(record.progressFraction)
                         .fillMaxHeight()
-                        .background(TVTheme.AccentCyan)
+                        .background(TVTheme.NetflixRed)
                 )
             }
         }
@@ -319,32 +366,30 @@ fun TVMirrorRow(
     mirror: StreamMirror,
     isResolving: Boolean = false,
     isPlaying: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.02f else 1f, spring(stiffness = 380f), label = "mScale")
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .scale(scale)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(enabled = !isResolving, onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        color = if (focused) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
-        border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused) Color.White else TVTheme.SpecularBorder)
+            .tvClickable(enabled = !isResolving, onFocusChange = { focused = it }, onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = if (focused) Color(0xFF23324D) else Color(0xFF141724),
+        border = BorderStroke(if (focused) 2.5.dp else 1.dp, if (focused) TVTheme.AccentCyan else TVTheme.SpecularBorder)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .width(64.dp)
+                    .width(62.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (mirror.resolutionValue >= 2160) TVTheme.VipGold else Color.White.copy(alpha = 0.14f))
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -355,7 +400,7 @@ fun TVMirrorRow(
                 )
             }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = mirror.title,
                     color = Color.White,
@@ -364,19 +409,13 @@ fun TVMirrorRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (mirror.isVIPFastStream) {
-                        SmallBadge("⚡ VIP", Color.Black, TVTheme.VipGold)
-                    }
-                    mirror.hdrFormats.forEach { SmallBadge(it, Color.White, Color(0x88A855F7)) }
-                    mirror.audioFormat?.let { SmallBadge(it, Color.White, Color(0x883B82F6)) }
-                    mirror.languages.forEach { SmallBadge(it, Color.White, Color.White.copy(alpha = 0.14f)) }
-                    mirror.fileSizeText?.let {
-                        Text(it, color = TVTheme.TextSecondary, fontSize = 12.sp)
-                    }
-                    mirror.durationText?.let {
-                        Text("• $it", color = TVTheme.TextMuted, fontSize = 12.sp)
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (mirror.isVIPFastStream) SmallBadge("⚡ VIP", Color.Black, TVTheme.VipGold)
+                    mirror.hdrFormats.forEach { SmallBadge(it, Color.White, Color(0x99A855F7)) }
+                    mirror.audioFormat?.let { SmallBadge(it, Color.White, Color(0x993B82F6)) }
+                    mirror.languages.forEach { SmallBadge(it, Color.White, Color.White.copy(alpha = 0.15f)) }
+                    mirror.fileSizeText?.let { Text(it, color = TVTheme.TextSecondary, fontSize = 12.sp) }
+                    mirror.durationText?.let { Text("• $it", color = TVTheme.TextMuted, fontSize = 12.sp) }
                 }
             }
 
@@ -400,7 +439,7 @@ fun SmallBadge(text: String, fg: Color, bg: Color) {
         modifier = Modifier
             .clip(CircleShape)
             .background(bg)
-            .padding(horizontal = 9.dp, vertical = 3.dp)
+            .padding(horizontal = 8.dp, vertical = 2.dp)
     ) {
         Text(text, color = fg, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }

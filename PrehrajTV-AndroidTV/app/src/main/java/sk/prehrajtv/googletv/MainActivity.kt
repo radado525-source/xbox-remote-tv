@@ -12,6 +12,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -114,80 +116,91 @@ private fun PrehrajTVRoot(
                     onToast = ::showToast
                 )
             } else {
-                when (selectedTab) {
-                    MainTab.HOME -> HomeScreen(
-                        tmdb = tmdb,
-                        prehrajTo = prehrajTo,
-                        persistence = persistence,
-                        onAmbientChange = { ambientColor = it },
-                        onSelectItem = { detailStack = listOf(it) },
-                        onLaunchPlayer = { activePlayer = it },
-                        onToast = ::showToast
-                    )
-                    MainTab.MOVIES -> CatalogScreen(
-                        mediaType = MediaType.MOVIE,
-                        tmdb = tmdb,
-                        onAmbientChange = { ambientColor = it },
-                        onSelectItem = { detailStack = listOf(it) }
-                    )
-                    MainTab.SERIES -> CatalogScreen(
-                        mediaType = MediaType.TV,
-                        tmdb = tmdb,
-                        onAmbientChange = { ambientColor = it },
-                        onSelectItem = { detailStack = listOf(it) }
-                    )
-                    MainTab.LIBRARY -> LibraryScreen(
-                        persistence = persistence,
-                        onAmbientChange = { ambientColor = it },
-                        onSelectItem = { detailStack = listOf(it) }
-                    )
-                    MainTab.SEARCH -> SearchScreen(
-                        tmdb = tmdb,
-                        prehrajTo = prehrajTo,
-                        persistence = persistence,
-                        onAmbientChange = { ambientColor = it },
-                        onSelectItem = { detailStack = listOf(it) },
-                        onLaunchPlayer = { activePlayer = it },
-                        onToast = ::showToast
-                    )
-                    MainTab.SETTINGS -> SettingsScreen(
-                        prehrajTo = prehrajTo,
-                        persistence = persistence,
-                        profile = profile,
-                        onProfileChanged = { profile = it },
-                        onToast = ::showToast
-                    )
+                val homeTabFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) {
+                    runCatching { homeTabFocus.requestFocus() }
                 }
 
-                // Floating Glassmorphic Pill Top Navigation Bar (D-Pad friendly)
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 18.dp),
-                    shape = CircleShape,
-                    color = TVTheme.GlassSurface,
-                    border = BorderStroke(1.dp, TVTheme.SpecularBorder)
-                ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Clean Top TV Navigation Bar positioned above content so DPAD_UP/DOWN never gets lost
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 36.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "▶ PrehrajTV",
-                            color = TVTheme.AccentCyan,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(start = 8.dp, end = 10.dp)
-                        )
-                        MainTab.entries.forEach { tab ->
-                            TVFilterPill(text = tab.title, selected = selectedTab == tab) {
-                                selectedTab = tab
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "▶ PrehrajTV",
+                                color = TVTheme.AccentCyan,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(end = 10.dp)
+                            )
+                            MainTab.entries.forEach { tab ->
+                                TVFilterPill(
+                                    text = tab.title,
+                                    selected = selectedTab == tab,
+                                    modifier = if (tab == MainTab.HOME) Modifier.focusRequester(homeTabFocus) else Modifier
+                                ) {
+                                    selectedTab = tab
+                                }
                             }
                         }
+
                         if (profile?.isPremium == true) {
-                            Spacer(Modifier.width(4.dp))
                             SmallBadge("★ VIP", Color.Black, TVTheme.VipGold)
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        when (selectedTab) {
+                            MainTab.HOME -> HomeScreen(
+                                tmdb = tmdb,
+                                prehrajTo = prehrajTo,
+                                persistence = persistence,
+                                onAmbientChange = { ambientColor = it },
+                                onSelectItem = { detailStack = listOf(it) },
+                                onLaunchPlayer = { activePlayer = it },
+                                onToast = ::showToast
+                            )
+                            MainTab.MOVIES -> CatalogScreen(
+                                mediaType = MediaType.MOVIE,
+                                tmdb = tmdb,
+                                onAmbientChange = { ambientColor = it },
+                                onSelectItem = { detailStack = listOf(it) }
+                            )
+                            MainTab.SERIES -> CatalogScreen(
+                                mediaType = MediaType.TV,
+                                tmdb = tmdb,
+                                onAmbientChange = { ambientColor = it },
+                                onSelectItem = { detailStack = listOf(it) }
+                            )
+                            MainTab.LIBRARY -> LibraryScreen(
+                                persistence = persistence,
+                                onAmbientChange = { ambientColor = it },
+                                onSelectItem = { detailStack = listOf(it) }
+                            )
+                            MainTab.SEARCH -> SearchScreen(
+                                tmdb = tmdb,
+                                prehrajTo = prehrajTo,
+                                persistence = persistence,
+                                onAmbientChange = { ambientColor = it },
+                                onSelectItem = { detailStack = listOf(it) },
+                                onLaunchPlayer = { activePlayer = it },
+                                onToast = ::showToast
+                            )
+                            MainTab.SETTINGS -> SettingsScreen(
+                                prehrajTo = prehrajTo,
+                                persistence = persistence,
+                                profile = profile,
+                                onProfileChanged = { profile = it },
+                                onToast = ::showToast
+                            )
                         }
                     }
                 }

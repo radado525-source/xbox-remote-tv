@@ -35,14 +35,14 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build Debug APK (signed with debug key, ready to install on Google TV)
+      - name: Build Release APK (optimized for Google TV / Mi Box)
         working-directory: PrehrajTV-AndroidTV
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Prepare APK artifact
         run: |
           mkdir -p androidtv-artifacts
-          cp PrehrajTV-AndroidTV/app/build/outputs/apk/debug/app-debug.apk androidtv-artifacts/PrehrajTV-GoogleTV.apk
+          cp PrehrajTV-AndroidTV/app/build/outputs/apk/release/app-release.apk androidtv-artifacts/PrehrajTV-GoogleTV.apk
           ls -lh androidtv-artifacts/
 
       - name: Upload PrehrajTV Google TV APK

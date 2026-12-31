@@ -47,7 +47,7 @@ fun SettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 84.dp, start = 48.dp, end = 48.dp),
+            .padding(top = 10.dp, start = 48.dp, end = 48.dp),
         contentPadding = PaddingValues(bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
