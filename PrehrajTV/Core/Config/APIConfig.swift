@@ -22,18 +22,29 @@ enum APIConfig {
     static let keychainProfileAccount = "prehrajto.session.profile"
 
     // MARK: - Image URL Helpers
-    enum ImageSize: String {
-        case posterMedium = "w500"
-        case posterLarge = "w780"
-        case backdropLarge = "w1280"
-        case original = "original"
-        case profileMedium = "w185"
-        case stillMedium = "w500"
+    enum ImageSize {
+        case posterMedium
+        case posterLarge
+        case backdropLarge
+        case original
+        case profileMedium
+        case stillMedium
+
+        var pathSegment: String {
+            switch self {
+            case .posterMedium: return "w500"
+            case .posterLarge: return "w780"
+            case .backdropLarge: return "w1280"
+            case .original: return "original"
+            case .profileMedium: return "w185"
+            case .stillMedium: return "w500"
+            }
+        }
     }
 
     static func tmdbImageURL(path: String?, size: ImageSize) -> URL? {
         guard let path, !path.isEmpty else { return nil }
         let normalized = path.hasPrefix("/") ? path : "/\(path)"
-        return URL(string: "\(tmdbImageBaseURL)\(size.rawValue)\(normalized)")
+        return URL(string: "\(tmdbImageBaseURL)\(size.pathSegment)\(normalized)")
     }
 }
