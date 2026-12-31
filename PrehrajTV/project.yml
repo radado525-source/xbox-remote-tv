@@ -1,0 +1,52 @@
+name: PrehrajTV
+options:
+  bundleIdPrefix: sk.prehrajtv
+  deploymentTarget:
+    tvOS: "17.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    TARGETED_DEVICE_FAMILY: "3"
+    ENABLE_BITCODE: NO
+
+targets:
+  PrehrajTV:
+    type: application
+    platform: tvOS
+    deploymentTarget: "17.0"
+    info:
+      path: App/Info.plist
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+      - path: Core
+      - path: Models
+      - path: ViewModels
+      - path: Views
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: sk.prehrajtv.app
+        INFOPLIST_FILE: App/Info.plist
+        PRODUCT_NAME: PrehrajTV
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
+        SWIFT_STRICT_CONCURRENCY: minimal
+    dependencies:
+      - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: SwiftData.framework
+      - sdk: Security.framework
+
+schemes:
+  PrehrajTV:
+    build:
+      targets:
+        PrehrajTV: all
+    run:
+      config: Debug
+    archive:
+      config: Release
