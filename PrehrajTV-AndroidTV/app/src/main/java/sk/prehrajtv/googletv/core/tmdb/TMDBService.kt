@@ -17,11 +17,11 @@ class TMDBService {
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
-    private suspend inline fun <reified T> get(
+    private suspend fun fetchJson(
         path: String,
         params: Map<String, String> = emptyMap(),
         useApiKeyFallback: Boolean = false
-    ): T = withContext(Dispatchers.IO) {
+    ): String = withContext(Dispatchers.IO) {
         val urlBuilder = "${APIConfig.TMDB_BASE_URL}/$path".toHttpUrl().newBuilder()
         params.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
         if (useApiKeyFallback) {
@@ -37,14 +37,21 @@ class TMDBService {
 
         client.newCall(reqBuilder.build()).execute().use { res ->
             if (res.code == 401 && !useApiKeyFallback) {
-                return@withContext get(path, params, useApiKeyFallback = true)
+                return@withContext fetchJson(path, params, useApiKeyFallback = true)
             }
             if (!res.isSuccessful) {
                 throw IllegalStateException("TMDB server vrátil chybu (HTTP ${res.code}).")
             }
-            val body = res.body?.string() ?: throw IllegalStateException("Prázdna odpoveď TMDB.")
-            json.decodeFromString<T>(body)
+            res.body?.string() ?: throw IllegalStateException("Prázdna odpoveď TMDB.")
         }
+    }
+
+    private suspend inline fun <reified T> get(
+        path: String,
+        params: Map<String, String> = emptyMap()
+    ): T {
+        val body = fetchJson(path, params)
+        return json.decodeFromString(body)
     }
 
     suspend fun fetchTrending(page: Int = 1): TMDBPagedResponse<TMDBMediaItem> {
