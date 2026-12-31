@@ -212,7 +212,7 @@ public final class XboxWebRTCClient: NSObject {
 
         let ordered = tier1 + tier2 + tier3
         if !ordered.isEmpty {
-            try? transceiver.setCodecPreferences(ordered)
+            try? transceiver.setCodecPreferences(ordered, error: ())
         }
     }
 
