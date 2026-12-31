@@ -19,8 +19,7 @@ public final class GameControllerManager: ObservableObject {
     private let pollQueue = DispatchQueue(label: "com.xboxremotetv.controller.poll", qos: .userInteractive)
 
     private var hapticsEngines: [GCHapticsLocality: CHHapticEngine] = [:]
-    private let configLock = NSLock()
-    private var stickDeadzoneStorage: Float = 0.08
+    private let deadzoneStore = ThreadSafeDeadzone(0.08)
     private var hapticsEnabled: Bool = true
     private var isStreamingCaptureActive: Bool = false
 
@@ -59,7 +58,7 @@ public final class GameControllerManager: ObservableObject {
         let fullGamepads = all.filter { $0.extendedGamepad != nil }
         connectedControllersCount = fullGamepads.count
 
-        if let preferred = fullGamepads.first(where: { $0.extendedGamepad is GCXboxController }) ?? fullGamepads.first {
+        if let preferred = fullGamepads.first(where: { $0.extendedGamepad is GCXboxGamepad }) ?? fullGamepads.first {
             bindActiveController(preferred)
             isSiriRemoteOnly = false
         } else {
@@ -72,9 +71,7 @@ public final class GameControllerManager: ObservableObject {
     }
 
     public func startContinuousStreamingCapture(settings: StreamingQualitySettings) {
-        configLock.lock()
-        self.stickDeadzoneStorage = settings.stickDeadzone
-        configLock.unlock()
+        deadzoneStore.set(settings.stickDeadzone)
         self.hapticsEnabled = settings.enableHaptics
         self.isStreamingCaptureActive = true
 
@@ -124,7 +121,7 @@ public final class GameControllerManager: ObservableObject {
         guard activeController !== controller else { return }
         activeController = controller
         connectedControllerName = controller.vendorName ?? "Wireless Controller"
-        isXboxControllerConnected = (controller.extendedGamepad is GCXboxController)
+        isXboxControllerConnected = (controller.extendedGamepad is GCXboxGamepad)
             || (controller.productCategory.lowercased().contains("xbox"))
 
         controller.extendedGamepad?.valueChangedHandler = { [weak self] _, _ in
@@ -141,7 +138,7 @@ public final class GameControllerManager: ObservableObject {
         // Snapshot GCExtendedGamepad thread-safely via capture()
         guard let gamepad = currentExtendedGamepadSnapshot() else { return }
 
-        let xboxPad = gamepad as? GCXboxController
+        let xboxPad = gamepad as? GCXboxGamepad
         let guidePressed = xboxPad?.buttonHome?.isPressed ?? gamepad.buttonHome?.isPressed ?? false
 
         let raw = RawGamepadSnapshot(
@@ -180,15 +177,13 @@ public final class GameControllerManager: ObservableObject {
 
     nonisolated private func currentExtendedGamepadSnapshot() -> GCExtendedGamepad? {
         let controllers = GCController.controllers()
-        let selected = controllers.first(where: { $0.extendedGamepad is GCXboxController })
+        let selected = controllers.first(where: { $0.extendedGamepad is GCXboxGamepad })
             ?? controllers.first(where: { $0.extendedGamepad != nil })
         return selected?.extendedGamepad?.capture()
     }
 
     nonisolated private func currentDeadzoneValue() -> Float {
-        configLock.lock()
-        defer { configLock.unlock() }
-        return stickDeadzoneStorage
+        deadzoneStore.get()
     }
 
     nonisolated private func dispatchSampledState(_ state: GamepadInputState, action: ControllerSpecialAction) {
@@ -270,5 +265,26 @@ public final class GameControllerManager: ObservableObject {
 
     @objc private func handleControllerDidBecomeCurrent(_ notification: Notification) {
         refreshControllers()
+    }
+}
+
+private final class ThreadSafeDeadzone: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Float
+
+    init(_ initial: Float) {
+        self.value = initial
+    }
+
+    func get() -> Float {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ newValue: Float) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
     }
 }
