@@ -11,6 +11,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,6 +29,7 @@ import java.util.Calendar
 fun CatalogScreen(
     mediaType: MediaType,
     tmdb: TMDBService,
+    isOverlayOpen: Boolean = false,
     onAmbientChange: (Color) -> Unit,
     onSelectItem: (TMDBMediaItem) -> Unit
 ) {
@@ -36,6 +39,16 @@ fun CatalogScreen(
     var selectedGenreId by remember(mediaType) { mutableStateOf<Int?>(null) }
     var selectedYear by remember(mediaType) { mutableStateOf<Int?>(null) }
     var selectedSort by remember(mediaType) { mutableStateOf("popularity.desc") }
+
+    var lastSelectedItemId by remember(mediaType) { mutableStateOf<Int?>(null) }
+    val restoreFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isOverlayOpen) {
+        if (!isOverlayOpen && lastSelectedItemId != null) {
+            kotlinx.coroutines.delay(60)
+            runCatching { restoreFocusRequester.requestFocus() }
+        }
+    }
 
     var currentPage by remember(mediaType) { mutableIntStateOf(1) }
     var totalPages by remember(mediaType) { mutableIntStateOf(1) }
@@ -198,8 +211,12 @@ fun CatalogScreen(
                     }
                     TVPosterCard(
                         item = item,
+                        modifier = if (item.id == lastSelectedItemId) Modifier.focusRequester(restoreFocusRequester) else Modifier,
                         onFocused = { onAmbientChange(TVTheme.ambientForId(it.id)) },
-                        onClick = { onSelectItem(item) }
+                        onClick = {
+                            lastSelectedItemId = item.id
+                            onSelectItem(item)
+                        }
                     )
                 }
                 if (isLoadingMore) {

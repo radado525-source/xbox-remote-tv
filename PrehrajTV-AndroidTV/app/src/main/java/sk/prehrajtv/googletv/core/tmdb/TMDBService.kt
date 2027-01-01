@@ -1,6 +1,7 @@
 package sk.prehrajtv.googletv.core.tmdb
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -8,10 +9,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import sk.prehrajtv.googletv.core.config.APIConfig
 import sk.prehrajtv.googletv.models.*
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class TMDBService {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
+    private val responseCache = ConcurrentHashMap<String, Pair<Long, String>>()
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
@@ -20,8 +23,14 @@ class TMDBService {
     private suspend fun fetchJson(
         path: String,
         params: Map<String, String> = emptyMap(),
-        useApiKeyFallback: Boolean = false
+        useApiKeyFallback: Boolean = false,
+        retryCount: Int = 0
     ): String = withContext(Dispatchers.IO) {
+        val cacheKey = "$path|${params.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value}" }}"
+        responseCache[cacheKey]?.let { (ts, cached) ->
+            if (System.currentTimeMillis() - ts < 10 * 60 * 1000L) return@withContext cached
+        }
+
         val urlBuilder = "${APIConfig.TMDB_BASE_URL}/$path".toHttpUrl().newBuilder()
         params.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
         if (useApiKeyFallback) {
@@ -37,12 +46,19 @@ class TMDBService {
 
         client.newCall(reqBuilder.build()).execute().use { res ->
             if (res.code == 401 && !useApiKeyFallback) {
-                return@withContext fetchJson(path, params, useApiKeyFallback = true)
+                return@withContext fetchJson(path, params, useApiKeyFallback = true, retryCount = retryCount)
+            }
+            if (res.code == 429 && retryCount < 2) {
+                val waitSec = res.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 5L) ?: (retryCount + 1L)
+                delay(waitSec * 1000L)
+                return@withContext fetchJson(path, params, useApiKeyFallback = useApiKeyFallback, retryCount = retryCount + 1)
             }
             if (!res.isSuccessful) {
                 throw IllegalStateException("TMDB server vrátil chybu (HTTP ${res.code}).")
             }
-            res.body?.string() ?: throw IllegalStateException("Prázdna odpoveď TMDB.")
+            val body = res.body?.string() ?: throw IllegalStateException("Prázdna odpoveď TMDB.")
+            responseCache[cacheKey] = System.currentTimeMillis() to body
+            body
         }
     }
 

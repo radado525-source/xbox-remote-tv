@@ -186,6 +186,7 @@ fun TVPosterCard(
     item: TMDBMediaItem,
     width: Dp = 148.dp,
     height: Dp = 220.dp,
+    modifier: Modifier = Modifier,
     onFocused: (TMDBMediaItem) -> Unit = {},
     onClick: () -> Unit
 ) {
@@ -202,7 +203,7 @@ fun TVPosterCard(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(width)
             .height(height)
             .scale(scale)

@@ -12,7 +12,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -92,19 +94,114 @@ private fun PrehrajTVRoot(
 
     Box(modifier = Modifier.fillMaxSize()) {
         val playerCtx = activePlayer
-        if (playerCtx != null) {
-            VideoPlayerScreen(
-                initialContext = playerCtx,
-                prehrajTo = prehrajTo,
-                persistence = persistence,
-                onClose = { activePlayer = null },
-                onToast = ::showToast
-            )
-        } else {
-            DynamicAmbientBackdrop(accentColor = ambientColor)
+        val topDetail = detailStack.lastOrNull()
+        val hasOverlay = playerCtx != null || topDetail != null
+        val homeTabFocus = remember { FocusRequester() }
 
-            val topDetail = detailStack.lastOrNull()
-            if (topDetail != null) {
+        LaunchedEffect(Unit) {
+            runCatching { homeTabFocus.requestFocus() }
+        }
+
+        DynamicAmbientBackdrop(accentColor = ambientColor)
+
+        // Main browse layer stays ALIVE underneath DetailScreen & Player so scroll position,
+        // loaded infinite-scroll pages, and filters are 100% preserved when pressing BACK!
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = !hasOverlay }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 36.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "▶ PrehrajTV",
+                        color = TVTheme.AccentCyan,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(end = 10.dp)
+                    )
+                    MainTab.entries.forEach { tab ->
+                        TVFilterPill(
+                            text = tab.title,
+                            selected = selectedTab == tab,
+                            modifier = if (tab == MainTab.HOME) Modifier.focusRequester(homeTabFocus) else Modifier
+                        ) {
+                            selectedTab = tab
+                        }
+                    }
+                }
+
+                if (profile?.isPremium == true) {
+                    SmallBadge("★ VIP", Color.Black, TVTheme.VipGold)
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (selectedTab) {
+                    MainTab.HOME -> HomeScreen(
+                        tmdb = tmdb,
+                        prehrajTo = prehrajTo,
+                        persistence = persistence,
+                        onAmbientChange = { ambientColor = it },
+                        onSelectItem = { detailStack = listOf(it) },
+                        onLaunchPlayer = { activePlayer = it },
+                        onToast = ::showToast
+                    )
+                    MainTab.MOVIES -> CatalogScreen(
+                        mediaType = MediaType.MOVIE,
+                        tmdb = tmdb,
+                        isOverlayOpen = hasOverlay,
+                        onAmbientChange = { ambientColor = it },
+                        onSelectItem = { detailStack = listOf(it) }
+                    )
+                    MainTab.SERIES -> CatalogScreen(
+                        mediaType = MediaType.TV,
+                        tmdb = tmdb,
+                        isOverlayOpen = hasOverlay,
+                        onAmbientChange = { ambientColor = it },
+                        onSelectItem = { detailStack = listOf(it) }
+                    )
+                    MainTab.LIBRARY -> LibraryScreen(
+                        persistence = persistence,
+                        onAmbientChange = { ambientColor = it },
+                        onSelectItem = { detailStack = listOf(it) }
+                    )
+                    MainTab.SEARCH -> SearchScreen(
+                        tmdb = tmdb,
+                        prehrajTo = prehrajTo,
+                        persistence = persistence,
+                        onAmbientChange = { ambientColor = it },
+                        onSelectItem = { detailStack = listOf(it) },
+                        onLaunchPlayer = { activePlayer = it },
+                        onToast = ::showToast
+                    )
+                    MainTab.SETTINGS -> SettingsScreen(
+                        prehrajTo = prehrajTo,
+                        persistence = persistence,
+                        profile = profile,
+                        onProfileChanged = { profile = it },
+                        onToast = ::showToast
+                    )
+                }
+            }
+        }
+
+        // DetailScreen overlaid on top (preserves exact scroll position underneath!)
+        if (topDetail != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusProperties { canFocus = playerCtx == null }
+            ) {
                 DetailScreen(
                     item = topDetail,
                     tmdb = tmdb,
@@ -115,96 +212,18 @@ private fun PrehrajTVRoot(
                     onBack = { detailStack = detailStack.dropLast(1) },
                     onToast = ::showToast
                 )
-            } else {
-                val homeTabFocus = remember { FocusRequester() }
-                LaunchedEffect(Unit) {
-                    runCatching { homeTabFocus.requestFocus() }
-                }
-
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Clean Top TV Navigation Bar positioned above content so DPAD_UP/DOWN never gets lost
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 36.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "▶ PrehrajTV",
-                                color = TVTheme.AccentCyan,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(end = 10.dp)
-                            )
-                            MainTab.entries.forEach { tab ->
-                                TVFilterPill(
-                                    text = tab.title,
-                                    selected = selectedTab == tab,
-                                    modifier = if (tab == MainTab.HOME) Modifier.focusRequester(homeTabFocus) else Modifier
-                                ) {
-                                    selectedTab = tab
-                                }
-                            }
-                        }
-
-                        if (profile?.isPremium == true) {
-                            SmallBadge("★ VIP", Color.Black, TVTheme.VipGold)
-                        }
-                    }
-
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        when (selectedTab) {
-                            MainTab.HOME -> HomeScreen(
-                                tmdb = tmdb,
-                                prehrajTo = prehrajTo,
-                                persistence = persistence,
-                                onAmbientChange = { ambientColor = it },
-                                onSelectItem = { detailStack = listOf(it) },
-                                onLaunchPlayer = { activePlayer = it },
-                                onToast = ::showToast
-                            )
-                            MainTab.MOVIES -> CatalogScreen(
-                                mediaType = MediaType.MOVIE,
-                                tmdb = tmdb,
-                                onAmbientChange = { ambientColor = it },
-                                onSelectItem = { detailStack = listOf(it) }
-                            )
-                            MainTab.SERIES -> CatalogScreen(
-                                mediaType = MediaType.TV,
-                                tmdb = tmdb,
-                                onAmbientChange = { ambientColor = it },
-                                onSelectItem = { detailStack = listOf(it) }
-                            )
-                            MainTab.LIBRARY -> LibraryScreen(
-                                persistence = persistence,
-                                onAmbientChange = { ambientColor = it },
-                                onSelectItem = { detailStack = listOf(it) }
-                            )
-                            MainTab.SEARCH -> SearchScreen(
-                                tmdb = tmdb,
-                                prehrajTo = prehrajTo,
-                                persistence = persistence,
-                                onAmbientChange = { ambientColor = it },
-                                onSelectItem = { detailStack = listOf(it) },
-                                onLaunchPlayer = { activePlayer = it },
-                                onToast = ::showToast
-                            )
-                            MainTab.SETTINGS -> SettingsScreen(
-                                prehrajTo = prehrajTo,
-                                persistence = persistence,
-                                profile = profile,
-                                onProfileChanged = { profile = it },
-                                onToast = ::showToast
-                            )
-                        }
-                    }
-                }
             }
+        }
+
+        // Fullscreen VideoPlayer overlaid on top of everything
+        if (playerCtx != null) {
+            VideoPlayerScreen(
+                initialContext = playerCtx,
+                prehrajTo = prehrajTo,
+                persistence = persistence,
+                onClose = { activePlayer = null },
+                onToast = ::showToast
+            )
         }
 
         // Toast Banner

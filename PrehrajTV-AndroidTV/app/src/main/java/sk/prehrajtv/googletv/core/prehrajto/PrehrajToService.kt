@@ -1,6 +1,7 @@
 package sk.prehrajtv.googletv.core.prehrajto
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -17,6 +18,9 @@ import java.util.concurrent.TimeUnit
 
 class PrehrajToService(private val persistence: PersistenceStore) {
     private val cookies = ConcurrentHashMap<String, String>()
+    private val searchCache = ConcurrentHashMap<String, Pair<Long, List<StreamMirror>>>()
+    private val resolveCache = ConcurrentHashMap<String, Pair<Long, ResolvedStream>>()
+    @Volatile private var lastRequestAtMs: Long = 0L
     @Volatile var cachedProfile: AccountProfile? = null
         private set
 
@@ -55,9 +59,17 @@ class PrehrajToService(private val persistence: PersistenceStore) {
         method: String = "GET",
         formBody: FormBody? = null,
         extraHeaders: Map<String, String> = emptyMap(),
-        depth: Int = 0
+        depth: Int = 0,
+        retryCount: Int = 0
     ): String = withContext(Dispatchers.IO) {
         if (depth > 6) throw IllegalStateException("Príliš veľa presmerovaní")
+
+        // Gentle pacing (min 450ms between Prehraj.to requests) to prevent HTTP 429 rate limits
+        val elapsed = System.currentTimeMillis() - lastRequestAtMs
+        if (elapsed in 0..449 && depth == 0) {
+            delay(450L - elapsed)
+        }
+        lastRequestAtMs = System.currentTimeMillis()
 
         val builder = Request.Builder()
             .url(url)
@@ -73,11 +85,20 @@ class PrehrajToService(private val persistence: PersistenceStore) {
 
         client.newCall(builder.build()).execute().use { res ->
             captureSetCookies(res.headers("Set-Cookie"))
+            if (res.code == 429) {
+                if (retryCount < 2) {
+                    val retryAfterSec = res.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 6L)
+                    val waitMs = (retryAfterSec?.times(1000L)) ?: (1600L * (retryCount + 1))
+                    delay(waitMs)
+                    return@withContext executeWithRedirects(url, method, formBody, extraHeaders, depth, retryCount + 1)
+                }
+                throw IllegalStateException("Prehraj.to dočasne obmedzil požiadavky (HTTP 429). Počkajte pár sekúnd a skúste znova.")
+            }
             if (res.code in listOf(301, 302, 303, 307, 308)) {
                 val loc = res.header("Location")
                 if (!loc.isNullOrBlank()) {
                     val nextUrl = URI(url).resolve(loc).toString()
-                    return@withContext executeWithRedirects(nextUrl, method = "GET", depth = depth + 1)
+                    return@withContext executeWithRedirects(nextUrl, method = "GET", depth = depth + 1, retryCount = retryCount)
                 }
             }
             if (res.code == 401 || res.code == 403) throw IllegalStateException("Vypršala platnosť relácie")
@@ -216,6 +237,13 @@ class PrehrajToService(private val persistence: PersistenceStore) {
         season: Int?,
         episode: Int?
     ): List<StreamMirror> {
+        val cacheKey = "${localizedTitle.lowercase()}|${originalTitle.lowercase()}|$year|$season|$episode"
+        searchCache[cacheKey]?.let { (ts, cached) ->
+            if (System.currentTimeMillis() - ts < 10 * 60 * 1000L && cached.isNotEmpty()) {
+                return cached
+            }
+        }
+
         val queries = mutableListOf<Pair<String, Int?>>()
         val orig = originalTitle.trim()
         val loc = localizedTitle.trim()
@@ -224,22 +252,41 @@ class PrehrajToService(private val persistence: PersistenceStore) {
         if (season == null && orig.isNotEmpty()) queries += orig to null
 
         val merged = linkedMapOf<String, StreamMirror>()
-        for ((q, yr) in queries) {
-            val batch = searchMirrors(q, yr, season, episode)
+        for ((index, pair) in queries.withIndex()) {
+            val (q, yr) = pair
+            // Stop early if the primary query already returned enough mirrors (prevents 429)
+            if (index > 0 && merged.size >= 3) break
+            if (index > 0) delay(650L)
+
+            val batch = try {
+                searchMirrors(q, yr, season, episode)
+            } catch (e: Exception) {
+                if (merged.isNotEmpty()) break else throw e
+            }
             for (m in batch) {
                 val existing = merged[m.id]
                 if (existing == null || m.matchScore > existing.matchScore) merged[m.id] = m
             }
-            if (merged.size >= 12) break
+            if (merged.size >= 8) break
         }
-        return merged.values.sortedWith(
+        val sorted = merged.values.sortedWith(
             compareByDescending<StreamMirror> { it.matchScore }
                 .thenByDescending { it.resolutionValue }
                 .thenByDescending { it.fileSizeBytes }
         )
+        if (sorted.isNotEmpty()) {
+            searchCache[cacheKey] = System.currentTimeMillis() to sorted
+        }
+        return sorted
     }
 
     suspend fun resolveStreamUrl(mirror: StreamMirror): ResolvedStream {
+        resolveCache[mirror.id]?.let { (ts, cached) ->
+            if (System.currentTimeMillis() - ts < 4 * 60 * 1000L) {
+                return cached
+            }
+        }
+
         val html = executeWithRedirects(mirror.pageUrl)
         val lower = html.lowercase()
         if (lower.contains("premium účet vypršel") || lower.contains("vypršelo premium")) {
@@ -256,12 +303,14 @@ class PrehrajToService(private val persistence: PersistenceStore) {
         val cookieStr = cookieHeader()
         if (cookieStr.isNotEmpty()) headers["Cookie"] = cookieStr
 
-        return ResolvedStream(
+        val resolved = ResolvedStream(
             mirror = mirror,
             streamUrl = extracted.streamUrl,
             httpHeaders = headers,
             externalSubtitles = extracted.subtitles,
             isVIPResolved = cachedProfile?.isPremium == true || mirror.isVIPFastStream
         )
+        resolveCache[mirror.id] = System.currentTimeMillis() to resolved
+        return resolved
     }
 }
