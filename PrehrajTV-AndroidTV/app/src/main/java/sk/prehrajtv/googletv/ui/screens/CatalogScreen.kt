@@ -3,6 +3,7 @@ package sk.prehrajtv.googletv.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import sk.prehrajtv.googletv.core.tmdb.TMDBService
 import sk.prehrajtv.googletv.models.MediaType
@@ -25,38 +27,37 @@ import sk.prehrajtv.googletv.models.TMDBMediaItem
 import sk.prehrajtv.googletv.ui.components.*
 import java.util.Calendar
 
+@Stable
+class CatalogStateHolder(val mediaType: MediaType) {
+    var genres by mutableStateOf<List<TMDBGenre>>(emptyList())
+    var items by mutableStateOf<List<TMDBMediaItem>>(emptyList())
+    var selectedGenreId by mutableStateOf<Int?>(null)
+    var selectedYear by mutableStateOf<Int?>(null)
+    var selectedSort by mutableStateOf("popularity.desc")
+    var currentPage by mutableIntStateOf(1)
+    var totalPages by mutableIntStateOf(1)
+    var totalResults by mutableIntStateOf(0)
+    var isLoading by mutableStateOf(false)
+    var isLoadingMore by mutableStateOf(false)
+    var lastSelectedItemId by mutableStateOf<Int?>(null)
+    val gridState = LazyGridState()
+
+    var lastLoadedKey by mutableStateOf<String?>(null)
+    fun filterKey(): String = "$selectedGenreId|$selectedYear|$selectedSort"
+}
+
 @Composable
 fun CatalogScreen(
-    mediaType: MediaType,
+    state: CatalogStateHolder,
     tmdb: TMDBService,
-    isOverlayOpen: Boolean = false,
     onAmbientChange: (Color) -> Unit,
     onSelectItem: (TMDBMediaItem) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var genres by remember(mediaType) { mutableStateOf<List<TMDBGenre>>(emptyList()) }
-    var items by remember(mediaType) { mutableStateOf<List<TMDBMediaItem>>(emptyList()) }
-    var selectedGenreId by remember(mediaType) { mutableStateOf<Int?>(null) }
-    var selectedYear by remember(mediaType) { mutableStateOf<Int?>(null) }
-    var selectedSort by remember(mediaType) { mutableStateOf("popularity.desc") }
-
-    var lastSelectedItemId by remember(mediaType) { mutableStateOf<Int?>(null) }
-    val restoreFocusRequester = remember { FocusRequester() }
-
-    LaunchedEffect(isOverlayOpen) {
-        if (!isOverlayOpen && lastSelectedItemId != null) {
-            kotlinx.coroutines.delay(60)
-            runCatching { restoreFocusRequester.requestFocus() }
-        }
-    }
-
-    var currentPage by remember(mediaType) { mutableIntStateOf(1) }
-    var totalPages by remember(mediaType) { mutableIntStateOf(1) }
-    var totalResults by remember(mediaType) { mutableIntStateOf(0) }
-    var isLoading by remember(mediaType) { mutableStateOf(false) }
-    var isLoadingMore by remember(mediaType) { mutableStateOf(false) }
+    val mediaType = state.mediaType
     var showYearStrip by remember(mediaType) { mutableStateOf(false) }
 
+    val restoreFocusRequester = remember { FocusRequester() }
     val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
     val years = remember { (currentYear downTo 1970).toList() }
 
@@ -72,37 +73,52 @@ fun CatalogScreen(
         )
     }
 
-    fun reload() {
+    fun reload(force: Boolean = false) {
+        val key = state.filterKey()
+        if (!force && state.items.isNotEmpty() && state.lastLoadedKey == key) return
         scope.launch {
-            isLoading = true
-            currentPage = 1
+            state.isLoading = true
+            state.currentPage = 1
+            state.lastSelectedItemId = null
             runCatching {
-                if (genres.isEmpty()) genres = tmdb.fetchGenres(mediaType)
-                val res = tmdb.discover(mediaType, selectedGenreId, selectedYear, selectedSort, 1)
-                items = res.results
-                totalPages = res.totalPages
-                totalResults = res.totalResults
+                if (state.genres.isEmpty()) state.genres = tmdb.fetchGenres(mediaType)
+                val res = tmdb.discover(mediaType, state.selectedGenreId, state.selectedYear, state.selectedSort, 1)
+                state.items = res.results
+                state.totalPages = res.totalPages
+                state.totalResults = res.totalResults
+                state.lastLoadedKey = key
+                state.gridState.scrollToItem(0)
             }
-            isLoading = false
+            state.isLoading = false
         }
     }
 
     fun loadMoreIfNeeded() {
-        if (isLoadingMore || currentPage >= totalPages) return
+        if (state.isLoadingMore || state.currentPage >= state.totalPages) return
         scope.launch {
-            isLoadingMore = true
+            state.isLoadingMore = true
             runCatching {
-                val next = tmdb.discover(mediaType, selectedGenreId, selectedYear, selectedSort, currentPage + 1)
-                currentPage += 1
-                totalPages = next.totalPages
-                val existing = items.map { it.id }.toSet()
-                items = items + next.results.filter { it.id !in existing }
+                val next = tmdb.discover(mediaType, state.selectedGenreId, state.selectedYear, state.selectedSort, state.currentPage + 1)
+                state.currentPage += 1
+                state.totalPages = next.totalPages
+                val existing = state.items.map { it.id }.toSet()
+                state.items = state.items + next.results.filter { it.id !in existing }
             }
-            isLoadingMore = false
+            state.isLoadingMore = false
         }
     }
 
-    LaunchedEffect(mediaType, selectedGenreId, selectedYear, selectedSort) { reload() }
+    LaunchedEffect(mediaType, state.selectedGenreId, state.selectedYear, state.selectedSort) {
+        reload(force = false)
+    }
+
+    // Restore focus right onto the exact movie card when returning from DetailScreen!
+    LaunchedEffect(Unit) {
+        if (state.lastSelectedItemId != null) {
+            delay(80)
+            runCatching { restoreFocusRequester.requestFocus() }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -113,7 +129,7 @@ fun CatalogScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 48.dp, vertical = 6.dp),
+                .padding(horizontal = 42.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -121,12 +137,12 @@ fun CatalogScreen(
                 Text(
                     text = if (mediaType == MediaType.MOVIE) "Filmy" else "Seriály",
                     color = Color.White,
-                    fontSize = 30.sp,
+                    fontSize = 28.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
-                if (totalResults > 0) {
+                if (state.totalResults > 0) {
                     Text(
-                        text = "$totalResults titulov",
+                        text = "${state.totalResults} titulov",
                         color = TVTheme.TextMuted,
                         fontSize = 14.sp,
                         modifier = Modifier.padding(bottom = 4.dp)
@@ -134,24 +150,24 @@ fun CatalogScreen(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TVFilterPill(
-                    text = if (selectedYear != null) "Rok: $selectedYear ▾" else "Rok: Všetky ▾",
-                    selected = selectedYear != null || showYearStrip
+                    text = if (state.selectedYear != null) "Rok: ${state.selectedYear} ▾" else "Rok: Všetky ▾",
+                    selected = state.selectedYear != null || showYearStrip
                 ) {
                     showYearStrip = !showYearStrip
                 }
 
                 sortOptions.forEach { (key, label) ->
-                    TVFilterPill(text = label, selected = selectedSort == key) {
-                        selectedSort = key
+                    TVFilterPill(text = label, selected = state.selectedSort == key) {
+                        state.selectedSort = key
                     }
                 }
 
-                if (selectedGenreId != null || selectedYear != null) {
+                if (state.selectedGenreId != null || state.selectedYear != null) {
                     TVFilterPill(text = "✕ Zrušiť", selected = false) {
-                        selectedGenreId = null
-                        selectedYear = null
+                        state.selectedGenreId = null
+                        state.selectedYear = null
                         showYearStrip = false
                     }
                 }
@@ -161,18 +177,18 @@ fun CatalogScreen(
         // Expandable D-Pad Year Strip
         if (showYearStrip) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 42.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
-                    TVFilterPill("Všetky roky", selectedYear == null) {
-                        selectedYear = null
+                    TVFilterPill("Všetky roky", state.selectedYear == null) {
+                        state.selectedYear = null
                         showYearStrip = false
                     }
                 }
                 items(years) { yr ->
-                    TVFilterPill(yr.toString(), selectedYear == yr) {
-                        selectedYear = yr
+                    TVFilterPill(yr.toString(), state.selectedYear == yr) {
+                        state.selectedYear = yr
                         showYearStrip = false
                     }
                 }
@@ -181,45 +197,46 @@ fun CatalogScreen(
 
         // Clean single-row horizontal Genre Strip
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 42.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
-                TVFilterPill("Všetky žánre", selectedGenreId == null) { selectedGenreId = null }
+                TVFilterPill("Všetky žánre", state.selectedGenreId == null) { state.selectedGenreId = null }
             }
-            items(genres, key = { it.id }) { genre ->
-                TVFilterPill(genre.name, selectedGenreId == genre.id) { selectedGenreId = genre.id }
+            items(state.genres, key = { it.id }) { genre ->
+                TVFilterPill(genre.name, state.selectedGenreId == genre.id) { state.selectedGenreId = genre.id }
             }
         }
 
-        // Infinite-scroll TV Grid
-        if (isLoading && items.isEmpty()) {
+        // Infinite-scroll TV Grid with preserved LazyGridState
+        if (state.isLoading && state.items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = TVTheme.AccentCyan)
             }
         } else {
             LazyVerticalGrid(
+                state = state.gridState,
                 columns = GridCells.Adaptive(minSize = 152.dp),
-                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(horizontal = 42.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                    if (index >= items.size - 10) {
-                        LaunchedEffect(items.size) { loadMoreIfNeeded() }
+                itemsIndexed(state.items, key = { _, item -> item.id }) { index, item ->
+                    if (index >= state.items.size - 10) {
+                        LaunchedEffect(state.items.size) { loadMoreIfNeeded() }
                     }
                     TVPosterCard(
                         item = item,
-                        modifier = if (item.id == lastSelectedItemId) Modifier.focusRequester(restoreFocusRequester) else Modifier,
+                        modifier = if (item.id == state.lastSelectedItemId) Modifier.focusRequester(restoreFocusRequester) else Modifier,
                         onFocused = { onAmbientChange(TVTheme.ambientForId(it.id)) },
                         onClick = {
-                            lastSelectedItemId = item.id
+                            state.lastSelectedItemId = item.id
                             onSelectItem(item)
                         }
                     )
                 }
-                if (isLoadingMore) {
+                if (state.isLoadingMore) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = TVTheme.AccentCyan, modifier = Modifier.size(28.dp))

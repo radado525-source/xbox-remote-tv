@@ -34,6 +34,7 @@ import sk.prehrajtv.googletv.core.tmdb.TMDBService
 import sk.prehrajtv.googletv.models.*
 import sk.prehrajtv.googletv.ui.components.*
 
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 fun DetailScreen(
     item: TMDBMediaItem,
@@ -235,30 +236,36 @@ fun DetailScreen(
                             }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 items(episodes, key = { it.id }) { ep ->
-                                    var epFocused by remember { mutableStateOf(false) }
                                     val isSel = selectedEpisode?.id == ep.id
-                                    Column(
-                                        modifier = Modifier
-                                            .width(230.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(if (isSel || epFocused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f))
-                                            .border(if (epFocused) 2.dp else 1.dp, if (epFocused) Color.White else TVTheme.SpecularBorder, RoundedCornerShape(12.dp))
-                                            .onFocusChanged { epFocused = it.isFocused }
-                                            .clickable {
-                                                selectedEpisode = ep
-                                                fetchMirrorsFor(d, ep)
-                                            }
-                                            .padding(10.dp)
+                                    val epShape = RoundedCornerShape(12.dp)
+                                    androidx.tv.material3.Surface(
+                                        onClick = {
+                                            selectedEpisode = ep
+                                            fetchMirrorsFor(d, ep)
+                                        },
+                                        modifier = Modifier.width(230.dp),
+                                        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(epShape),
+                                        colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
+                                            containerColor = if (isSel) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.07f),
+                                            focusedContainerColor = Color(0xFF233657)
+                                        ),
+                                        border = androidx.tv.material3.ClickableSurfaceDefaults.border(
+                                            border = androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(1.dp, TVTheme.SpecularBorder), shape = epShape),
+                                            focusedBorder = androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(2.5.dp, TVTheme.AccentCyan), shape = epShape)
+                                        ),
+                                        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
                                     ) {
-                                        AsyncImage(
-                                            model = APIConfig.posterUrl(ep.stillPath, "w500"),
-                                            contentDescription = ep.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxWidth().height(118.dp).clip(RoundedCornerShape(8.dp))
-                                        )
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(ep.code, color = TVTheme.AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        Text(ep.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            AsyncImage(
+                                                model = APIConfig.posterUrl(ep.stillPath, "w500"),
+                                                contentDescription = ep.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxWidth().height(118.dp).clip(RoundedCornerShape(8.dp))
+                                            )
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(ep.code, color = TVTheme.AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            Text(ep.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
                             }
