@@ -1,6 +1,8 @@
 package sk.prehrajtv.googletv.ui.player
 
+import android.app.Activity
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -205,6 +207,19 @@ fun VideoPlayerScreen(
         }
     }
 
+    // Prevent Android TV / Xiaomi Mi Box screensaver (Daydream / Ambient mode) while video is playing
+    DisposableEffect(isPlaying) {
+        val window = (context as? Activity)?.window
+        if (isPlaying) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     // Lifecycle & ExoPlayer listener
     DisposableEffect(Unit) {
         val listener = object : Player.Listener {
@@ -371,6 +386,7 @@ fun VideoPlayerScreen(
                 PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = false
+                    keepScreenOn = true
                     isFocusable = false
                     isFocusableInTouchMode = false
                     descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
