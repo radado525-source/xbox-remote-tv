@@ -42,7 +42,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
+import sk.prehrajtv.googletv.core.config.ModernTlsHelper
 import sk.prehrajtv.googletv.core.persistence.PersistenceStore
 import sk.prehrajtv.googletv.core.prehrajto.PrehrajToService
 import sk.prehrajtv.googletv.models.*
@@ -94,12 +94,7 @@ fun VideoPlayerScreen(
     val osdInteractionCounter = remember { mutableIntStateOf(0) }
 
     val okHttpClient = remember {
-        OkHttpClient.Builder()
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
+        ModernTlsHelper.buildOkHttpClient(context)
     }
 
     val exoPlayer = remember {
